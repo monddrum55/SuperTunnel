@@ -12,7 +12,7 @@ import '../config.dart';
 
 class HomeScreen extends StatefulWidget {
   final ApiService api;
-  final VpnService vpn;
+  final VpnService? vpn;
   final VoidCallback onLogout;
 
   const HomeScreen({
@@ -57,6 +57,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+
+    if (widget.vpn == null) {
+      _initializing = false;
+      unawaited(_refreshIp());
+      return;
+    }
 
     _initialize();
 
@@ -161,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _checking = true;
 
     try {
-      final active = await widget.vpn.isConnected();
+      final active = await widget.vpn!.isConnected();
 
       if (!mounted || _busy || !_connected) {
         return;
@@ -235,7 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
         throw VpnException('VPN location does not match the server.');
       }
 
-      await widget.vpn.connect(session);
+      await widget.vpn!.connect(session);
     } catch (_) {
       try {
         await widget.api.revokeSession();
@@ -258,7 +264,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _disconnect() async {
-    await widget.vpn.disconnect();
+    await widget.vpn?.disconnect();
 
     if (mounted) {
       setState(() {
@@ -290,7 +296,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
 
     try {
-      await widget.vpn.disconnect();
+      await widget.vpn?.disconnect();
 
       try {
         await widget.api.logout();

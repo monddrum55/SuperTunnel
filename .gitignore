@@ -46,3 +46,31 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# SuperTunnel distribution
+/dist/
+
+# Local environment
+.env
+.env.*
+
+# Signing credentials
+*.p12
+*.pfx
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+
+# Application packages
+*.dmg
+*.pkg
+*.deb
+*.msi
+*.exe
+
+# Local configuration
+/credentials/
+
+# macOS
+.DS_Store

@@ -18,12 +18,6 @@ class AppConfig {
   static const String publicIpUrl = 'https://api.ipify.org';
 
   // ==========================================================
-  // VPN CONFIGURATION
-  // ==========================================================
-
-  static const String linuxCertificate = '/etc/ssl/certs/ISRG_Root_X1.pem';
-
-  // ==========================================================
   // TIMEOUTS
   // ==========================================================
 

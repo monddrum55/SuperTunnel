@@ -8,7 +8,7 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/api_service.dart';
-import 'services/linux_vpn_service.dart';
+import 'services/vpn_service_factory.dart';
 import 'services/vpn_service.dart';
 import 'theme/app_theme.dart';
 
@@ -70,7 +70,7 @@ class SuperTunnelApp extends StatefulWidget {
 class _SuperTunnelAppState extends State<SuperTunnelApp> {
   final ApiService _api = ApiService();
 
-  final VpnService _vpn = LinuxVpnService();
+  late final VpnService? _vpn = VpnServiceFactory.create();
 
   AppAuthState _state = AppAuthState.restoring;
 
@@ -86,7 +86,7 @@ class _SuperTunnelAppState extends State<SuperTunnelApp> {
   void initState() {
     super.initState();
 
-    if (Platform.isLinux) {
+    if (VpnServiceFactory.clientSupported) {
       _restoreSession();
     }
   }
@@ -246,7 +246,7 @@ class _SuperTunnelAppState extends State<SuperTunnelApp> {
     try {
       // Keep using the existing VPN disconnection logic.
 
-      await _vpn.disconnect();
+      await _vpn?.disconnect();
 
       await _api.logout();
 
@@ -413,7 +413,7 @@ class _SuperTunnelAppState extends State<SuperTunnelApp> {
   // ==========================================================
 
   Widget _buildScreen() {
-    if (!Platform.isLinux) {
+    if (!VpnServiceFactory.clientSupported) {
       return const Scaffold(
         body: Center(child: Text('Platform support coming soon.')),
       );
