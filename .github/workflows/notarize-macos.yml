@@ -1,0 +1,574 @@
+name: SuperTunnel macOS Notarization
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Draft release tag"
+        required: true
+        type: string
+
+      sha256:
+        description: "SHA-256 of the signed ZIP"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: supertunnel-notarization-${{ inputs.release_tag }}
+  cancel-in-progress: false
+
+jobs:
+  notarize:
+    name: Notarize SuperTunnel
+    runs-on: macos-15
+
+    timeout-minutes: 90
+
+    env:
+      APP_NAME: SuperTunnel
+      APP_PATH: SuperTunnel.app
+
+      INPUT_ZIP: SuperTunnel-signed.zip
+      OUTPUT_ZIP: SuperTunnel-macOS.zip
+
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      EXPECTED_SHA256: ${{ inputs.sha256 }}
+
+    steps:
+
+      # ======================================================
+      # ENVIRONMENT
+      # ======================================================
+
+      - name: Show macOS environment
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo "========================================"
+          echo " SuperTunnel macOS Notarization"
+          echo "========================================"
+
+          sw_vers
+
+          echo
+
+          xcodebuild -version
+
+          echo
+
+          xcrun notarytool --version
+
+          echo
+
+          echo "Release tag: $RELEASE_TAG"
+
+      # ======================================================
+      # VALIDATE INPUTS
+      # ======================================================
+
+      - name: Validate workflow inputs
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          [[ "$RELEASE_TAG" =~ ^notarize-[a-zA-Z0-9._+-]+$ ]] || {
+            echo "::error::Invalid notarization release tag."
+            exit 1
+          }
+
+          [[ "$EXPECTED_SHA256" =~ ^[a-f0-9]{64}$ ]] || {
+            echo "::error::Invalid SHA-256 checksum."
+            exit 1
+          }
+
+      # ======================================================
+      # DOWNLOAD SIGNED APPLICATION
+      # ======================================================
+
+      - name: Download signed application
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -Eeuo pipefail
+
+          IS_DRAFT=$(
+            gh release view "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --json isDraft \
+              --jq '.isDraft'
+          )
+
+          [[ "$IS_DRAFT" == "true" ]] || {
+            echo "::error::A draft release is required."
+            exit 1
+          }
+
+          gh release download "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --pattern "$INPUT_ZIP" \
+            --dir .
+
+          [[ -s "$INPUT_ZIP" ]] || {
+            echo "::error::Signed ZIP missing."
+            exit 1
+          }
+
+          echo "Downloaded application:"
+
+          ls -lh "$INPUT_ZIP"
+
+      # ======================================================
+      # VERIFY CHECKSUM
+      # ======================================================
+
+      - name: Verify application checksum
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          ACTUAL_SHA256=$(
+            shasum -a 256 "$INPUT_ZIP" |
+            awk '{print $1}'
+          )
+
+          echo "Expected: $EXPECTED_SHA256"
+          echo "Actual:   $ACTUAL_SHA256"
+
+          [[ "$ACTUAL_SHA256" == "$EXPECTED_SHA256" ]] || {
+            echo "::error::Application checksum mismatch."
+            exit 1
+          }
+
+          echo "Checksum verified."
+
+      # ======================================================
+      # EXTRACT APPLICATION
+      # ======================================================
+
+      - name: Extract signed application
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          ditto -x -k "$INPUT_ZIP" .
+
+          [[ -d "$APP_PATH" ]] || {
+            echo "::error::SuperTunnel.app missing."
+            exit 1
+          }
+
+          [[ -f "$APP_PATH/Contents/Info.plist" ]] || {
+            echo "::error::Info.plist missing."
+            exit 1
+          }
+
+          du -sh "$APP_PATH"
+
+      # ======================================================
+      # APPLICATION INFORMATION
+      # ======================================================
+
+      - name: Read application information
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          PLIST="$APP_PATH/Contents/Info.plist"
+
+          VERSION=$(
+            /usr/libexec/PlistBuddy \
+              -c "Print :CFBundleShortVersionString" \
+              "$PLIST"
+          )
+
+          BUILD=$(
+            /usr/libexec/PlistBuddy \
+              -c "Print :CFBundleVersion" \
+              "$PLIST"
+          )
+
+          BUNDLE_ID=$(
+            /usr/libexec/PlistBuddy \
+              -c "Print :CFBundleIdentifier" \
+              "$PLIST"
+          )
+
+          EXECUTABLE=$(
+            /usr/libexec/PlistBuddy \
+              -c "Print :CFBundleExecutable" \
+              "$PLIST"
+          )
+
+          echo "Application : $APP_NAME"
+          echo "Version     : $VERSION"
+          echo "Build       : $BUILD"
+          echo "Bundle ID   : $BUNDLE_ID"
+
+          [[ "$BUNDLE_ID" == "net.supertunnel.client" ]] || {
+            echo "::error::Unexpected application bundle identifier."
+            exit 1
+          }
+
+          echo "Architectures:"
+
+          lipo -archs "$APP_PATH/Contents/MacOS/$EXECUTABLE"
+
+      # ======================================================
+      # VERIFY CODE SIGNATURE
+      # ======================================================
+
+      - name: Verify Developer ID signature
+        shell: bash
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -Eeuo pipefail
+
+          [[ -n "$APPLE_TEAM_ID" ]] || {
+            echo "::error::APPLE_TEAM_ID missing."
+            exit 1
+          }
+
+          codesign \
+            --verify \
+            --deep \
+            --strict \
+            --verbose=4 \
+            "$APP_PATH"
+
+          SIGNATURE=$(
+            codesign -dv --verbose=4 "$APP_PATH" 2>&1
+          )
+
+          printf '%s\n' "$SIGNATURE"
+
+          grep -q '^Authority=Developer ID Application:' \
+            <<< "$SIGNATURE" || {
+              echo "::error::Developer ID Application certificate required."
+              exit 1
+            }
+
+          grep -Fxq "TeamIdentifier=$APPLE_TEAM_ID" \
+            <<< "$SIGNATURE" || {
+              echo "::error::Apple Team ID mismatch."
+              exit 1
+            }
+
+          grep -Eq 'flags=.*runtime' \
+            <<< "$SIGNATURE" || {
+              echo "::error::Hardened Runtime is disabled."
+              exit 1
+            }
+
+          grep -q '^Timestamp=' \
+            <<< "$SIGNATURE" || {
+              echo "::error::Secure signing timestamp missing."
+              exit 1
+            }
+
+          echo "Developer ID signature verified."
+
+      # ======================================================
+      # CHECK ENTITLEMENTS
+      # ======================================================
+
+      - name: Verify release entitlements
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          codesign \
+            -d \
+            --entitlements - \
+            "$APP_PATH" \
+            > entitlements.plist
+
+          if [[ -s entitlements.plist ]]; then
+
+            plutil -p entitlements.plist
+
+            DEBUG_ALLOWED=$(
+              /usr/libexec/PlistBuddy \
+                -c "Print :com.apple.security.get-task-allow" \
+                entitlements.plist 2>/dev/null || true
+            )
+
+            if [[ "$DEBUG_ALLOWED" == "true" ]]; then
+
+              echo "::error::Debug entitlement get-task-allow is enabled."
+
+              exit 1
+
+            fi
+
+          fi
+
+          echo "Release entitlement check completed."
+
+      # ======================================================
+      # APPLE NOTARIZATION
+      # ======================================================
+
+      - name: Submit application to Apple
+        id: notarization
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          set -Eeuo pipefail
+
+          [[ -n "$APPLE_ID" ]] || {
+            echo "::error::APPLE_ID missing."
+            exit 1
+          }
+
+          [[ -n "$APPLE_TEAM_ID" ]] || {
+            echo "::error::APPLE_TEAM_ID missing."
+            exit 1
+          }
+
+          [[ -n "$APPLE_APP_PASSWORD" ]] || {
+            echo "::error::APPLE_APP_PASSWORD missing."
+            exit 1
+          }
+
+          echo "Submitting SuperTunnel to Apple..."
+
+          RESULT=0
+
+          xcrun notarytool submit "$INPUT_ZIP" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --wait \
+            --timeout 60m \
+            --output-format json \
+            > notarization-result.json || RESULT=$?
+
+          if [[ ! -s notarization-result.json ]]; then
+
+            echo "::error::Apple notarization returned no result."
+
+            exit 1
+
+          fi
+
+          cat notarization-result.json
+
+          SUBMISSION_ID=$(
+            jq -r '.id // empty' notarization-result.json
+          )
+
+          STATUS=$(
+            jq -r '.status // empty' notarization-result.json
+          )
+
+          echo "Submission ID: $SUBMISSION_ID"
+          echo "Status: $STATUS"
+
+          echo "submission_id=$SUBMISSION_ID" >> "$GITHUB_OUTPUT"
+
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+
+          if [[ "$STATUS" != "Accepted" || "$RESULT" != "0" ]]; then
+
+            echo "::error::Apple notarization was not accepted."
+
+            if [[ -n "$SUBMISSION_ID" ]]; then
+
+              xcrun notarytool log "$SUBMISSION_ID" \
+                --apple-id "$APPLE_ID" \
+                --team-id "$APPLE_TEAM_ID" \
+                --password "$APPLE_APP_PASSWORD" \
+                notarization-log.json || true
+
+              if [[ -s notarization-log.json ]]; then
+
+                jq '.issues' notarization-log.json || true
+
+              fi
+
+            fi
+
+            exit 1
+
+          fi
+
+          echo "Apple notarization accepted."
+
+      # ======================================================
+      # STAPLE NOTARIZATION TICKET
+      # ======================================================
+
+      - name: Staple notarization ticket
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          STAPLED=0
+
+          for ATTEMPT in 1 2 3 4 5; do
+
+            echo "Stapling attempt $ATTEMPT/5"
+
+            if xcrun stapler staple "$APP_PATH"; then
+
+              STAPLED=1
+
+              break
+
+            fi
+
+            sleep 15
+
+          done
+
+          [[ "$STAPLED" == "1" ]] || {
+            echo "::error::Unable to staple notarization ticket."
+            exit 1
+          }
+
+          echo "Notarization ticket attached."
+
+      # ======================================================
+      # VERIFY NOTARIZATION
+      # ======================================================
+
+      - name: Validate notarized application
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          echo "Validating notarization ticket..."
+
+          xcrun stapler validate "$APP_PATH"
+
+          echo "Verifying code signature..."
+
+          codesign \
+            --verify \
+            --deep \
+            --strict \
+            --verbose=4 \
+            "$APP_PATH"
+
+          echo "Checking Gatekeeper..."
+
+          spctl \
+            --assess \
+            --type execute \
+            --verbose=4 \
+            "$APP_PATH"
+
+          echo "Application verification completed."
+
+      # ======================================================
+      # DISTRIBUTION PACKAGE
+      # ======================================================
+
+      - name: Create notarized distribution ZIP
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          ditto \
+            -c \
+            -k \
+            --sequesterRsrc \
+            --keepParent \
+            "$APP_PATH" \
+            "$OUTPUT_ZIP"
+
+          shasum -a 256 "$OUTPUT_ZIP" \
+            > "$OUTPUT_ZIP.sha256"
+
+          echo "Distribution package:"
+
+          ls -lh "$OUTPUT_ZIP"
+
+          echo
+
+          cat "$OUTPUT_ZIP.sha256"
+
+      # ======================================================
+      # UPLOAD NOTARIZED APP
+      # ======================================================
+
+      - name: Upload notarized application
+        uses: actions/upload-artifact@v7
+        with:
+          path: SuperTunnel-macOS.zip
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+
+      # ======================================================
+      # UPLOAD CHECKSUM
+      # ======================================================
+
+      - name: Upload SHA-256 checksum
+        uses: actions/upload-artifact@v7
+        with:
+          path: SuperTunnel-macOS.zip.sha256
+          archive: false
+          retention-days: 30
+          if-no-files-found: error
+
+      # ======================================================
+      # NOTARIZATION DIAGNOSTICS
+      # ======================================================
+
+      - name: Upload notarization diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: notarization-diagnostics
+          path: |
+            notarization-result.json
+            notarization-log.json
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # ======================================================
+      # SUMMARY
+      # ======================================================
+
+      - name: Write workflow summary
+        if: success()
+        shell: bash
+        env:
+          SUBMISSION_ID: ${{ steps.notarization.outputs.submission_id }}
+        run: |
+          set -Eeuo pipefail
+
+          CHECKSUM=$(
+            shasum -a 256 "$OUTPUT_ZIP" |
+            awk '{print $1}'
+          )
+
+          {
+            echo "## SuperTunnel macOS"
+            echo ""
+            echo "| Check | Result |"
+            echo "|---|---|"
+            echo "| Developer ID signature | Passed |"
+            echo "| Hardened Runtime | Enabled |"
+            echo "| Apple notarization | Accepted |"
+            echo "| Stapler validation | Passed |"
+            echo "| Gatekeeper | Passed |"
+            echo ""
+            echo "### Submission ID"
+            echo ""
+            echo "\`$SUBMISSION_ID\`"
+            echo ""
+            echo "### SHA-256"
+            echo ""
+            echo "\`$CHECKSUM\`"
+          } >> "$GITHUB_STEP_SUMMARY"

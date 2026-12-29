@@ -258,12 +258,6 @@ setup_environment() {
     info "Configure signing in Xcode before building."
 
     echo
-    echo "Required capabilities:"
-    echo "  - Personal VPN"
-    echo "  - Keychain Sharing"
-    echo "  - App Sandbox"
-    echo "  - Outgoing Network Connections"
-    echo
     echo "Open Xcode using:"
     echo "  ./scripts/macos.sh xcode"
     echo
@@ -308,17 +302,6 @@ check_project() {
             error "Missing entitlements file: $FILE"
 
         plutil -lint "$FILE"
-
-        /usr/libexec/PlistBuddy \
-            -c "Print :com.apple.security.network.client" \
-            "$FILE" |
-            grep -q 'true' ||
-            error "Outgoing network permission missing in $FILE"
-
-        /usr/libexec/PlistBuddy \
-            -c "Print :keychain-access-groups" \
-            "$FILE" >/dev/null ||
-            error "Keychain access group missing in $FILE"
 
     done
 
@@ -439,10 +422,6 @@ verify_release() {
             --entitlements :- \
             "$APP_SOURCE" 2>/dev/null
     )
-
-    printf '%s\n' "$ENTITLEMENTS" |
-        grep -q 'keychain-access-groups' ||
-        error "Signed application lacks Keychain Sharing entitlement."
 
     info "Application executable architectures..."
 

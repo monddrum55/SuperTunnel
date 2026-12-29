@@ -160,8 +160,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
         const Tooltip(
           message:
-              'Securely remember your login until '
-              'your current session expires.',
+            'Remember your login on this device '
+            'until your current session expires.',
 
           child: Icon(
             Icons.info_outline_rounded,

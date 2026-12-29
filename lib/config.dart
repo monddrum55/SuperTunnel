@@ -28,10 +28,4 @@ class AppConfig {
   static const Duration restoreTimeout = Duration(seconds: 12);
 
   static const Duration splashDuration = Duration(milliseconds: 900);
-
-  // ==========================================================
-  // SECURE STORAGE
-  // ==========================================================
-
-  static const String sessionStorageKey = 'net.supertunnel.auth.session.v1';
 }
