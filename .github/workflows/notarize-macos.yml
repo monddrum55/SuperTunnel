@@ -282,33 +282,46 @@ jobs:
         run: |
           set -Eeuo pipefail
 
+          echo "Extracting application entitlements..."
+
           codesign \
-            -d \
+            --display \
             --entitlements - \
+            --xml \
             "$APP_PATH" \
             > entitlements.plist
 
-          if [[ -s entitlements.plist ]]; then
+          if [[ ! -s entitlements.plist ]]; then
 
-            plutil -p entitlements.plist
+            echo "Application has no entitlements."
 
-            DEBUG_ALLOWED=$(
-              /usr/libexec/PlistBuddy \
-                -c "Print :com.apple.security.get-task-allow" \
-                entitlements.plist 2>/dev/null || true
-            )
-
-            if [[ "$DEBUG_ALLOWED" == "true" ]]; then
-
-              echo "::error::Debug entitlement get-task-allow is enabled."
-
-              exit 1
-
-            fi
+            exit 0
 
           fi
 
-          echo "Release entitlement check completed."
+          echo "Validating entitlement format..."
+
+          plutil -lint entitlements.plist
+
+          echo "Application entitlements:"
+
+          plutil -p entitlements.plist
+
+          DEBUG_ALLOWED=$(
+            /usr/libexec/PlistBuddy \
+              -c "Print :com.apple.security.get-task-allow" \
+              entitlements.plist 2>/dev/null || true
+          )
+
+          if [[ "$DEBUG_ALLOWED" == "true" ]]; then
+
+            echo "::error::Debug entitlement get-task-allow is enabled."
+
+            exit 1
+
+          fi
+
+          echo "Release entitlements verified."
 
       # ======================================================
       # APPLE NOTARIZATION
